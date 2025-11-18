@@ -1,0 +1,29 @@
+upstox-python
+upstox-api
+pandas
+scipy
+numpy
+requests
+
+https://api.upstox.com/v2/login/authorization/dialog?response_type=code&client_id=c1fe63ed-4aba-4b8d-ad0d-ee52d48537af&redirect_uri=http://localhost:8000/callback
+Rblmbe
+
+{
+    'email': 'hrishikeshreddyp228@gmail.com', 
+    'exchanges': ['BCD', 'BSE', 'BFO', 'MCX', 'CDS', 'NSE', 'NFO'], 
+    'products': ['OCO', 'D', 'CO', 'I'], 
+    'broker': 'UPSTOX', 
+    'user_id': '2XCAYB', 
+    'user_name': 'Hrishikesh Reddy Peddamallu', 
+    'order_types': ['MARKET', 'LIMIT', 'SL', 'SL-M'], 
+    'user_type': 'individual', 
+    'poa': False, 
+    'ddpi': False, 
+    'is_active': True, 
+    'access_token': 'eyJ0eXAiOiJKV1QiLCJrZXlfaWQiOiJza192MS4wIiwiYWxnIjoiSFMyNTYifQ.eyJzdWIiOiIyWENBWUIiLCJqdGkiOiI2OTE2ZjM0NGEzNjg3NjZjOGIzZDJkOWYiLCJpc011bHRpQ2xpZW50IjpmYWxzZSwiaXNQbHVzUGxhbiI6dHJ1ZSwiaWF0IjoxNzYzMTExNzQ4LCJpc3MiOiJ1ZGFwaS1nYXRld2F5LXNlcnZpY2UiLCJleHAiOjE3NjMxNTc2MDB9.BaCLIO9Ej-kvOt0dTeIkQ3SIPgchc0sBqvtkYnSZ-EQ', 
+    'extended_token': None
+}
+
+w5XEyX
+
+curl -X 'POST' 'https://api.upstox.com/v2/login/authorization/token' -H 'accept: application/json'-H 'Content-Type: application/x-www-form-urlencoded' -d 'code=w5XEyX&client_id=c1fe63ed-4aba-4b8d-ad0d-ee52d48537af&client_secret=urtwjdaavs&redirect_uri=http://localhost:3000&grant_type=authorization_code'
