@@ -14,7 +14,6 @@ from config import (
     CSV_PERSISTENCE_ENABLED,
     DATA_BUFFER_MINUTES,
     DATA_TICK_INTERVAL_SECONDS,
-    NIFTY_INSTRUMENT_KEY,
 )
 from csv_persistence import CSVPersistence
 
@@ -24,11 +23,13 @@ class DataIngestion:
 
     def __init__(
         self,
+        spot_instrument_key: str,
         buffer_minutes: int = DATA_BUFFER_MINUTES,
         tick_interval_seconds: int = DATA_TICK_INTERVAL_SECONDS,
         csv_enabled: bool = CSV_PERSISTENCE_ENABLED,
         csv_dir: str = CSV_OUTPUT_DIR,
     ):
+        self.spot_instrument_key = spot_instrument_key
         self.buffer_minutes = buffer_minutes
         self.tick_interval = tick_interval_seconds
         self.lock = threading.Lock()
@@ -37,7 +38,7 @@ class DataIngestion:
         self.option_registry: Dict[str, Dict] = {}
         self.last_logged_minute: Dict[str, datetime] = {}
 
-        self.nifty_df = pd.DataFrame(columns=["timestamp", "ltp"])
+        self.spot_df = pd.DataFrame(columns=["timestamp", "ltp"])
         self.options_df = pd.DataFrame(
             columns=[
                 "timestamp",
@@ -67,13 +68,13 @@ class DataIngestion:
         timestamp = datetime.now(self.tz)
         minute_bucket = timestamp.replace(second=0, microsecond=0)
 
-        if instrument_key == NIFTY_INSTRUMENT_KEY:
-            self._update_nifty(minute_bucket, market_data)
+        if instrument_key == self.spot_instrument_key:
+            self._update_spot(minute_bucket, market_data)
         elif instrument_key in self.option_registry:
             self._update_option(instrument_key, minute_bucket, market_data)
 
     # ------------------------------------------------------------------
-    def _update_nifty(self, minute_bucket: datetime, market_data: Dict):
+    def _update_spot(self, minute_bucket: datetime, market_data: Dict):
         ltp = self._to_float(market_data.get("ltp"))
         close = self._to_float(market_data.get("close"))
         if ltp is None:
@@ -84,14 +85,16 @@ class DataIngestion:
         row = {"timestamp": minute_bucket, "ltp": ltp}
 
         with self.lock:
-            self.nifty_df = pd.concat(
-                [self.nifty_df, pd.DataFrame([row])]
+            self.spot_df = pd.concat(
+                [self.spot_df, pd.DataFrame([row])]
             ).reset_index(drop=True)
-            self._trim_buffer("nifty")
+            self._trim_buffer("spot")
 
-        if self._should_log(NIFTY_INSTRUMENT_KEY, minute_bucket) and self.csv:
+        if self._should_log(
+            self.spot_instrument_key, minute_bucket
+        ) and self.csv:
             csv_row = {**row, "timestamp": minute_bucket.isoformat()}
-            self.csv.append_nifty(csv_row)
+            self.csv.append_spot(csv_row)
 
     def _update_option(
         self, instrument_key: str, minute_bucket: datetime, market_data: Dict
@@ -127,9 +130,9 @@ class DataIngestion:
     # ------------------------------------------------------------------
     def _trim_buffer(self, buffer_name: str):
         cutoff = datetime.now(self.tz) - timedelta(minutes=self.buffer_minutes)
-        if buffer_name == "nifty":
-            self.nifty_df = self.nifty_df[
-                self.nifty_df["timestamp"] >= cutoff
+        if buffer_name == "spot":
+            self.spot_df = self.spot_df[
+                self.spot_df["timestamp"] >= cutoff
             ].reset_index(drop=True)
         else:
             self.options_df = self.options_df[
@@ -162,9 +165,9 @@ class DataIngestion:
         return round((bid + ask) / 2, 2)
 
     # ------------------------------------------------------------------
-    def get_nifty_history(self) -> pd.DataFrame:
+    def get_spot_history(self) -> pd.DataFrame:
         with self.lock:
-            return self.nifty_df.copy()
+            return self.spot_df.copy()
 
     def get_option_history(
         self, instrument_key: Optional[str] = None
@@ -176,12 +179,12 @@ class DataIngestion:
                 self.options_df["instrument_key"] == instrument_key
             ].copy()
 
-    def get_latest_nifty_snapshot(self) -> Optional[Dict]:
+    def get_latest_spot_snapshot(self) -> Optional[Dict]:
         with self.lock:
-            if self.nifty_df.empty:
+            if self.spot_df.empty:
                 return None
-            last = self.nifty_df.iloc[-1]
-            prev = self.nifty_df.iloc[-2] if len(self.nifty_df) > 1 else None
+            last = self.spot_df.iloc[-1]
+            prev = self.spot_df.iloc[-2] if len(self.spot_df) > 1 else None
 
         ltp = last["ltp"]
         prev_ltp = prev["ltp"] if prev is not None else ltp

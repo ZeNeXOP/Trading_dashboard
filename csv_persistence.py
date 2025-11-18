@@ -13,12 +13,12 @@ class CSVPersistence:
     def __init__(self, base_dir: str):
         self.base_dir = Path(base_dir)
         self.base_dir.mkdir(parents=True, exist_ok=True)
-        self.nifty_file = self.base_dir / "nifty_ticks.csv"
+        self.spot_file = self.base_dir / "spot_ticks.csv"
         self.option_file = self.base_dir / "options_data.csv"
 
-    def append_nifty(self, row: Dict):
+    def append_spot(self, row: Dict):
         headers = ["timestamp", "ltp"]
-        self._append_row(self.nifty_file, headers, row)
+        self._append_row(self.spot_file, headers, row)
 
     def append_option(self, row: Dict):
         headers = [

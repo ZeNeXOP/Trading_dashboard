@@ -1,51 +1,73 @@
 """
-Utility helpers for discovering instruments via the official Upstox
-OpenAPI. We fetch the current NIFTY spot, determine ATM strike, and
-build a list of option contracts (ATM ± 20 strikes) for the nearest
-expiry.
+Helper utilities for discovering instruments for any supported index.
+Used to fetch the current spot price, determine ATM strikes, and build
+the option subscription universe (ATM ± configurable strikes).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List, Optional
 
 import upstox_client
 
-from config import ACCESS_TOKEN, NIFTY_INSTRUMENT_KEY, OPTION_STRIKE_RANGE
-
-
-@dataclass
-class OptionInstrument:
-    instrument_key: str
-    strike: float
-    option_type: str  # "CE" or "PE"
-    display_name: str
+from config import ACCESS_TOKEN
 
 
 class InstrumentManager:
     """Fetches spot and option chain metadata using Upstox REST APIs."""
 
-    def __init__(self):
+    def __init__(
+        self,
+        instrument_key: str,
+        strike_range: int,
+        strike_step: int,
+    ):
         configuration = upstox_client.Configuration()
         configuration.access_token = ACCESS_TOKEN
         api_client = upstox_client.ApiClient(configuration)
+
+        self.instrument_key = instrument_key
+        self.strike_range = strike_range
+        self.strike_step = strike_step or 50
 
         self.market_api = upstox_client.MarketQuoteV3Api(api_client)
         self.options_api = upstox_client.OptionsApi(api_client)
 
     # ------------------------------------------------------------------
+    def build_universe(self) -> Dict:
+        """
+        Returns spot metadata plus ATM ± strike_range option contracts.
+        """
+        spot = self.get_spot_price()
+        expiry = self.get_nearest_expiry()
+
+        if spot is None or expiry is None:
+            return {"spot": spot, "expiry": expiry, "atm": None, "options": []}
+
+        atm_strike = self._round_to_strike(spot, self.strike_step)
+        min_strike = atm_strike - self.strike_range * self.strike_step
+        max_strike = atm_strike + self.strike_range * self.strike_step
+
+        options = self._collect_options(expiry, min_strike, max_strike)
+
+        return {
+            "spot": spot,
+            "expiry": expiry,
+            "atm": atm_strike,
+            "options": options,
+        }
+
     def get_spot_price(self) -> Optional[float]:
-        """Returns the latest NIFTY spot price."""
+        """Returns the latest index spot price."""
         try:
             response = self.market_api.get_ltp(
-                instrument_key=NIFTY_INSTRUMENT_KEY
+                instrument_key=self.instrument_key
             )
             data = response.data or {}
             payload = (
-                data.get(NIFTY_INSTRUMENT_KEY.replace("|", ":"))
-                or data.get(NIFTY_INSTRUMENT_KEY)
+                data.get(self.instrument_key.replace("|", ":"))
+                or data.get(self.instrument_key)
                 or {}
             )
 
@@ -53,15 +75,17 @@ class InstrumentManager:
                 return payload.last_price
             if hasattr(payload, "to_dict"):
                 return payload.to_dict().get("last_price")
-            return payload.get("last_price") if isinstance(payload, dict) else None
+            if isinstance(payload, dict):
+                return payload.get("last_price")
+            return None
         except Exception:  # pylint: disable=broad-except
             return None
 
     def get_nearest_expiry(self) -> Optional[str]:
-        """Returns the nearest expiry date (YYYY-MM-DD) for NIFTY options."""
+        """Returns the nearest expiry date (YYYY-MM-DD) for options."""
         try:
             contracts = self.options_api.get_option_contracts(
-                NIFTY_INSTRUMENT_KEY
+                self.instrument_key
             )
             expiries = [
                 contract.expiry
@@ -79,28 +103,18 @@ class InstrumentManager:
         except Exception:  # pylint: disable=broad-except
             return None
 
-    def build_option_universe(
-        self, strike_range: int = OPTION_STRIKE_RANGE
-    ) -> List[OptionInstrument]:
-        """Returns ATM ± strike_range strikes for the nearest expiry."""
-        spot = self.get_spot_price()
-        expiry = self.get_nearest_expiry()
-
-        if spot is None or expiry is None:
-            return []
-
-        atm_strike = self._round_to_strike(spot)
-        min_strike = atm_strike - strike_range * 50
-        max_strike = atm_strike + strike_range * 50
-
+    def _collect_options(
+        self, expiry: str, min_strike: float, max_strike: float
+    ) -> List[Dict]:
+        """Fetches option chain and filters strikes within range."""
         try:
             option_chain = self.options_api.get_put_call_option_chain(
-                NIFTY_INSTRUMENT_KEY, expiry
+                self.instrument_key, expiry
             )
         except Exception:  # pylint: disable=broad-except
             return []
 
-        instruments: List[OptionInstrument] = []
+        instruments: List[Dict] = []
         for strike_data in option_chain.data or []:
             strike_price = strike_data.strike_price
             if strike_price is None:
@@ -110,64 +124,40 @@ class InstrumentManager:
 
             if strike_data.call_options:
                 instruments.append(
-                    self._to_option_instrument(
+                    self._format_option_payload(
                         strike_data.call_options, strike_price, "CE"
                     )
                 )
             if strike_data.put_options:
                 instruments.append(
-                    self._to_option_instrument(
+                    self._format_option_payload(
                         strike_data.put_options, strike_price, "PE"
                     )
                 )
 
-        # Filter out None entries
-        instruments = [inst for inst in instruments if inst.instrument_key]
+        instruments = [
+            inst for inst in instruments if inst.get("instrument_key")
+        ]
         return instruments
 
-    # ------------------------------------------------------------------
     @staticmethod
-    def _to_option_instrument(payload, strike: float, option_type: str):
-        """Transforms PutCallOptionChainData to OptionInstrument."""
+    def _format_option_payload(payload, strike: float, option_type: str):
+        """Normalises PutCallOptionChainData to a plain dict."""
+        if hasattr(payload, "to_dict"):
+            payload = payload.to_dict()
+
         instrument_key = ""
-        if hasattr(payload, "instrument_key"):
-            instrument_key = payload.instrument_key
-        elif isinstance(payload, dict):
+        if isinstance(payload, dict):
             instrument_key = payload.get("instrument_key", "")
 
-        display = f"{int(strike)} {option_type}"
-        return OptionInstrument(
-            instrument_key=instrument_key,
-            strike=strike,
-            option_type=option_type,
-            display_name=display,
-        )
+        return {
+            "instrument_key": instrument_key,
+            "strike": strike,
+            "option_type": option_type,
+            "display_name": f"{int(strike)} {option_type}",
+        }
 
     @staticmethod
-    def _round_to_strike(price: float, step: int = 50) -> int:
+    def _round_to_strike(price: float, step: int) -> int:
         """Rounds spot price to nearest strike increment."""
         return int(round(price / step) * step)
-
-
-def fetch_option_group() -> Dict:
-    """
-    Helper that builds a group configuration compatible with dashboard_config.
-    """
-    manager = InstrumentManager()
-    instruments = manager.build_option_universe()
-    option_entries = [
-        {
-            "instrument_key": inst.instrument_key,
-            "display_name": f"{int(inst.strike)} {inst.option_type}",
-            "font_size": 14,
-            "enabled": True,
-        }
-        for inst in instruments
-        if inst.instrument_key
-    ]
-
-    return {
-        "title": "Options (ATM ±20)",
-        "instruments": option_entries,
-    }
-
